@@ -1,0 +1,23 @@
+# LangChain core & agent framework (create_agent requires LangChain >= 1.0.0)
+langchain>=1.0.0
+langchain-core
+langchain-community
+langchain-text-splitters
+
+# LLM integration (Google Gemini)
+langchain-google-genai
+
+# Vector database & embeddings (ChromaDB + HuggingFace)
+langchain-chroma
+chromadb
+langchain-huggingface
+sentence-transformers
+
+# Document processing (used by PyPDFLoader in vector_db.py)
+pypdf
+
+# Web UI
+streamlit
+
+# Environment & configuration
+python-dotenv
