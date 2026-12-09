@@ -21,3 +21,5 @@ streamlit
 
 # Environment & configuration
 python-dotenv
+langgraph
+langsmith
