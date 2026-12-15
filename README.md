@@ -1,6 +1,6 @@
 # ShopSphere Support Copilot
 
-An AI copilot for customer support employees. Instead of searching policy documents and customer records by hand, the agent picks the right data source (**ChromaDB** for company policies or **SQLite** for customer/order records) and combines them into a single answer.
+An AI copilot for customer support employees. It uses **ChromaDB** for policies, **SQLite** for customer/order records, and **PostgreSQL** for short-term conversation state and summaries.
 
 > **Disclaimer:** All company data, customers, orders, and policies in this repository are **fictional** and created for learning and prototyping.
 
@@ -27,6 +27,7 @@ If you are continuing development on this project (human or AI coding agent), re
 - **Admits when data is missing** (returns explicit "not found" messages rather than guessing).
 - **Replies in the user's language** (English, Hindi, or Hinglish).
 - **Displays tool transparency** in the Streamlit web UI via an expandable `Tools used` trace.
+- **Remembers the conversation** using PostgreSQL checkpoints, summarizes older history when it exceeds 60 messages, and deletes a thread when Clear Chat is pressed.
 
 *(Note: A deterministic Python `check_return_window` tool is referenced in `UI_app.py` labels/sidebar, but is **not yet implemented** in `tools.py`; return-window date comparisons are currently handled by the LLM using `SYSTEM_PROMPT`.)*
 
@@ -38,7 +39,7 @@ If you are continuing development on this project (human or AI coding agent), re
 flowchart TD
     U[Support Employee] --> UI[UI_app.py<br/>Streamlit Chat UI]
     U --> CLI[main.py<br/>Terminal Chat]
-    UI --> A[agent.py<br/>Gemini Agent via LangChain create_agent]
+    UI --> A[agent.py<br/>Gemini Agent via LangGraph StateGraph]
     CLI --> A
     A -->|policy questions| T1[search_policy]
     A -->|order ID| T2[lookup_order]
@@ -48,8 +49,8 @@ flowchart TD
     T3 --> S
 ```
 
-**Why two databases?**
-Policies are long-form text that require semantic (vector) search, whereas orders and customers are exact structured records where looking up `SS-ORD-50012` must never return a "similar" order. For full sequence and schema diagrams, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+**Why three data stores?**
+Policies are long-form text for semantic search, orders and customers are exact structured records, and PostgreSQL stores per-session conversation state. For full sequence and schema diagrams, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -59,11 +60,12 @@ Policies are long-form text that require semantic (vector) search, whereas order
 |---|---|
 | Language | Python |
 | LLM | Google Gemini (`langchain-google-genai`) |
-| Agent Framework | LangChain `>=1.0.0` (`create_agent`), `langchain-core`, `langgraph`, `langsmith` |
+| Agent Framework | LangChain, `langchain-core`, LangGraph `StateGraph` with PostgreSQL checkpointer, `langsmith` |
 | Vector Database | ChromaDB (`langchain-chroma`, `chromadb`) |
 | Embeddings | HuggingFace `sentence-transformers/all-MiniLM-L6-v2` (`langchain-huggingface`, `sentence-transformers`) |
 | Document Processing | `PyPDFLoader` (`langchain-community`, `pypdf`), `RecursiveCharacterTextSplitter` (`langchain-text-splitters`) |
 | Structured Database | SQLite (`sqlite3`) |
+| Conversation Memory | PostgreSQL (`langgraph-checkpoint-postgres`, `psycopg`) |
 | Web UI | Streamlit (`streamlit`) |
 | Configuration | `python-dotenv` |
 
@@ -124,11 +126,20 @@ pip install -r requirements.txt
 
 ### 3. Configure environment variables
 
-Create a `.env` file in the project root with your Google AI Studio API key:
+Create a `.env` file in the project root with your Google AI Studio API key and PostgreSQL connection URI. PostgreSQL must be running and the target database must be reachable:
 
 ```env
 GOOGLE_API_KEY=your-key-here
+POSTGRES_URI=postgresql://USER:PASSWORD@HOST:5432/DATABASE
 ```
+
+For the included local Docker database, use `postgresql://postgres:postgres@localhost:5442/postgres` and start it from the project directory:
+
+```bash
+docker compose up -d postgres
+```
+
+The app creates the LangGraph checkpoint tables on first startup. Chat history is stored in PostgreSQL, summarized when it exceeds 60 messages, and Clear Chat deletes that conversation's saved thread. The Compose setup stores database files in a named Docker volume.
 
 *(Never commit `.env` to version control; it is excluded in `.gitignore`.)*
 
@@ -213,3 +224,5 @@ See [docs/TODO.md](docs/TODO.md) for the complete list of issues and planned imp
 ## Deployment Notes
 
 For prototype hosting (e.g., Streamlit Community Cloud or Hugging Face Spaces), set `GOOGLE_API_KEY` in the platform's **Secrets** configuration, ensure `Chroma_db/` is either pre-built or generated cleanly at startup, and never commit `.env`.
+#   S h o p s p h a r e - a g e n t  
+ 

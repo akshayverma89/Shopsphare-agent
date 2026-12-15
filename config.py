@@ -1,7 +1,12 @@
+import os
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# -----------Conversation memory---------
+POSTGRES_URI = os.getenv("POSTGRES_URI", "postgresql://postgres:postgres@localhost:5442/postgres")
 
 # -----------Paths---------
 BASE = Path(__file__).parent

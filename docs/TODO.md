@@ -19,7 +19,7 @@
   - Review whether `docs = docs[:-7]` is intentional or fragile if PDF page count changes.
 - [ ] **Fix `SQL.py` script safety:** Guard execution with `if __name__ == "__main__":` and use `config.SQL_DB` instead of relative `"shopsphere.db"`.
 - [ ] **Fix 0-indexed PDF page citations:** `tools.py` outputs `[Source: page{d.metadata.get('page')}]` using 0-based `PyPDFLoader` page numbers (`page0` instead of `page 1`).
-- [ ] **Fix stale `date.today()` in `agent.py`:** `SYSTEM_PROMPT` formats `date.today().isoformat()` once at import time instead of per-request or via a deterministic tool.
+- [x] **Fix stale `date.today()` in `agent.py`:** The LangGraph assistant node formats today's date for each model call (2026-12-15).
 - [ ] **Close SQLite connections safely:** Wrap queries in `sql_tools.py` with `try/finally` or `with _get_conn() as conn:` so connections close on errors.
 - [ ] **Update deprecated Streamlit flag:** Replace `use_container_width=True` in `UI_app.py` (lines 77, 80) with the current Streamlit sizing parameter.
 - [ ] **Repair/populate `.venv`:** Reinstall dependencies from `requirements.txt` in a working local virtual environment and verify runtime execution.
@@ -39,8 +39,8 @@
 
 - [ ] **Structured logging & observability:** Replace `print()` calls and raw UI exception strings with Python `logging` and optional LangSmith tracing configuration.
 - [ ] **Graceful error handling:** Map Gemini rate-limit (`429`), auth, and DB errors to friendly user messages instead of exposing raw `Exception` strings in `UI_app.py` and `main.py`.
-- [ ] **Health check / startup validation:** Validate `GOOGLE_API_KEY`, `shopsphere.db` existence, and non-empty `Chroma_db/` on startup with actionable error messages.
-- [ ] **Multi-turn tool-call state management:** Consider using a LangGraph checkpointer or preserving structured message types rather than reconstructing plain `{role, content}` text dicts each turn.
+- [ ] **Health check / startup validation:** Validate `GOOGLE_API_KEY`, `POSTGRES_URI` connectivity, `shopsphere.db` existence, and non-empty `Chroma_db/` on startup with actionable error messages.
+- [x] **PostgreSQL short-term memory and context summaries:** `PostgresSaver` stores per-thread graph state; Gemini summarizes older turns after 60 messages, and Clear Chat deletes the thread checkpoints.
 - [ ] **Sync synthetic dataset dates:** Update `SQL.py` (`TODAY`) or generate relative dates so sample orders remain realistic for return-window demos.
 
 ---

@@ -1,8 +1,8 @@
+from uuid import uuid4
+
 import streamlit as st
 
-from agent import build_agent, extract_text
-
-MAX_HISTORY = 20
+from agent import build_agent, delete_conversation, extract_text
 
 TOOL_LABELS = {
     "search_policy": "📚 Knowledge Base (ChromaDB)",
@@ -58,6 +58,8 @@ def show_trace(trace):
 # ---------------- Session state ----------------
 if "messages" not in st.session_state:
     st.session_state.messages = []      # {"role", "content", "trace"}
+if "thread_id" not in st.session_state:
+    st.session_state.thread_id = str(uuid4())
 
 # ---------------- Sidebar ----------------
 with st.sidebar:
@@ -78,8 +80,14 @@ with st.sidebar:
             st.session_state.queued = q
 
     if st.button("🗑️ Clear chat", use_container_width=True):
-        st.session_state.messages = []
-        st.rerun()
+        try:
+            delete_conversation(st.session_state.thread_id)
+        except Exception:
+            st.error("Could not delete the saved conversation. Check the PostgreSQL connection.")
+        else:
+            st.session_state.messages = []
+            st.session_state.thread_id = str(uuid4())
+            st.rerun()
 
     st.caption("All data in this demo is fictional.")
 
@@ -102,14 +110,22 @@ if prompt:
     with st.chat_message("user"):
         st.markdown(prompt)
 
-    payload = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages][-MAX_HISTORY:]
-
     with st.chat_message("assistant"):
         with st.spinner("Thinking..."):
             try:
-                result = load_agent().invoke({"messages": payload})
+                config = {"configurable": {"thread_id": st.session_state.thread_id}}
+                result = load_agent().invoke(
+                    {"messages": [{"role": "user", "content": prompt}]},
+                    config=config,
+                )
                 answer = extract_text(result["messages"][-1])
-                trace = extract_tool_trace(result["messages"][len(payload):])
+                graph_messages = result["messages"]
+                last_user_index = next(
+                    (i for i in range(len(graph_messages) - 1, -1, -1)
+                     if getattr(graph_messages[i], "type", "") == "human"),
+                    len(graph_messages) - 1,
+                )
+                trace = extract_tool_trace(graph_messages[last_user_index + 1:])
             except Exception as e:
                 answer, trace = f"⚠️ Error: {e}", []
         st.markdown(answer)

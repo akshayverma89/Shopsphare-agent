@@ -1,6 +1,6 @@
 # ShopSphere — Project Context
 
-> **Last Verified Against Codebase:** 2026-12-09
+> **Last Verified Against Codebase:** 2026-12-15 (static inspection; runtime imports blocked by missing dependencies)
 > **Source of Truth:** Python files in the repository root (`Full_Project/`). Unverified runtime behaviors are explicitly marked.
 
 ---
@@ -11,6 +11,7 @@
 
 - **ChromaDB (RAG)** for unstructured company policies, FAQs, warranty, shipping, return/refund rules, payments, and product information.
 - **SQLite** for exact structured lookups of customers, orders, and historical support tickets.
+- **PostgreSQL** for LangGraph conversation checkpoints and rolling summaries.
 
 All company policies, customers, orders, and tickets in this repository are synthetic/fictional data created for learning and prototyping.
 
@@ -40,12 +41,13 @@ Customer support agents often need to combine **unstructured policy rules** (e.g
 | Layer | Technology / Package | Notes |
 |---|---|---|
 | Language | Python | Standard library modules: `sqlite3`, `json`, `re`, `os`, `random`, `datetime`, `pathlib` |
-| Agent Framework | `langchain` (`>=1.0.0`), `langchain-core`, `langgraph`, `langsmith` | Uses `langchain.agents.create_agent` (LangChain 1.x API) |
+| Agent Framework | `langchain`, `langchain-core`, `langgraph`, `langgraph-checkpoint-postgres`, `langsmith` | `agent.py` uses a PostgreSQL checkpointer and LLM conversation summaries |
 | LLM Provider | `langchain-google-genai` | `ChatGoogleGenerativeAI` (Google Gemini) |
 | Vector Store | `langchain-chroma`, `chromadb` | Local persistent ChromaDB (`Chroma_db/`) |
 | Embeddings | `langchain-huggingface`, `sentence-transformers` | `sentence-transformers/all-MiniLM-L6-v2` (normalized embeddings) |
 | Document Loading & Splitting | `langchain-community`, `pypdf`, `langchain-text-splitters` | `PyPDFLoader`, `RecursiveCharacterTextSplitter` |
 | Relational Database | `sqlite3` (Python stdlib) | Local database `shopsphere.db` |
+| Conversation State | PostgreSQL (`langgraph-checkpoint-postgres`, `psycopg`) | Threaded LangGraph checkpoints configured with `POSTGRES_URI` |
 | Web UI | `streamlit` | Chat interface + expandable tool trace |
 | Configuration | `python-dotenv` | Loads `.env` variables |
 
@@ -61,7 +63,8 @@ Customer support agents often need to combine **unstructured policy rules** (e.g
 | Order lookup tool (`lookup_order`) | **Implemented** | `sql_tools.py` + `tools.py` perform read-only parameterized lookup by `order_id`. |
 | Customer history tool (`lookup_customer_history`) | **Implemented** | `sql_tools.py` + `tools.py` return customer profile, orders, and tickets by `customer_id`. |
 | Deterministic return-window calculator (`check_return_window`) | **NOT Implemented (Docs/UI mismatch)** | Listed in `UI_app.py` (`TOOL_LABELS` & sidebar) and `README.md`, **but does not exist in `tools.py`, `sql_tools.py`, or `agent.py`**. Return eligibility math is currently performed by the LLM. |
-| Gemini tool-calling agent | **Implemented** | `agent.py` wires `create_agent(model=get_llm(), tools=tools, system_prompt=SYSTEM_PROMPT)`. |
+| Gemini tool-calling graph | **Implemented** | `agent.py` compiles a LangGraph `StateGraph` with assistant/tool nodes and conditional tool routing. |
+| Short-term conversation memory | **Implemented** | PostgreSQL stores per-thread graph state; when history exceeds 60 messages the LLM summarizes older conversation and trims it from active context. |
 | Terminal CLI chat | **Implemented** | `main.py` interactive loop retaining last 20 user/assistant text turns. |
 | Streamlit Web UI | **Implemented** | `UI_app.py` chat interface with sample prompt buttons, session state, and tool-trace expander. |
 | `requirements.txt` | **Created (uncommitted edits)** | Lists core dependencies; exact version pins are not frozen because `.venv` is currently empty. |
@@ -74,24 +77,28 @@ Customer support agents often need to combine **unstructured policy rules** (e.g
 
 | File | Responsibility | Key Exports / Entry Points | Dependencies |
 |---|---|---|---|
-| [config.py](config.py) | Central path constants (`BASE`, `CHROMA_DIR`, `SQL_DB`, `PDF_PATH`), embedding model name, `TOP_K`, `LLM_MODEL_NAME`, `LLM_TEMPERATURE`; calls `load_dotenv()`. | Constants + `__main__` path check | `pathlib`, `python-dotenv` |
+| [config.py](config.py) | Central paths/settings plus `POSTGRES_URI`; calls `load_dotenv()`. | Constants + `__main__` path check | `os`, `pathlib`, `python-dotenv` |
 | [llm.py](llm.py) | Creates Gemini chat model instance via `ChatGoogleGenerativeAI`. | `get_llm()` + `__main__` test call | `langchain_google_genai`, `config`, `python-dotenv` |
 | [retriever.py](retriever.py) | Initializes `HuggingFaceEmbeddings`, opens existing `Chroma_db/`, exposes retriever. | `get_vector_db()`, `get_retriever()` + `__main__` test queries | `langchain_huggingface`, `langchain_chroma`, `config` |
 | [sql_tools.py](sql_tools.py) | Read-only SQLite access (`mode=ro`) with parameterized queries for orders and customer history. | `_get_conn()`, `get_order(order_id)`, `get_customer_history(customer_id)` + `__main__` test | `sqlite3`, `config` |
 | [tools.py](tools.py) | Instantiates retriever at module level; wraps RAG and SQL functions as LangChain `@tool` objects. | `search_policy`, `lookup_order`, `lookup_customer_history`, `tools` list + `__main__` test | `json`, `langchain_core`, `sql_tools`, `retriever` |
-| [agent.py](agent.py) | Defines `SYSTEM_PROMPT` (with current date & operational rules), builds agent, extracts text from Gemini responses. | `SYSTEM_PROMPT`, `build_agent()`, `extract_text(message)`, `ask(agent, question)` + `__main__` test | `datetime`, `langchain.agents`, `llm`, `tools` |
-| [main.py](main.py) | Terminal REPL chat interface maintaining sliding window (`MAX_HISTORY = 20`) of text turns. | `main()` (`if __name__ == "__main__"`) | `agent` |
-| [UI_app.py](UI_app.py) | Streamlit web application with sidebar instructions, sample question buttons, chat history, and tool trace viewer. | Streamlit script (`streamlit run UI_app.py`) | `streamlit`, `agent` |
+| [agent.py](agent.py) | Builds the PostgreSQL-backed LangGraph, summarizes history beyond 60 messages, and extracts Gemini response text. | `SYSTEM_PROMPT`, `build_agent()`, `delete_conversation()`, `extract_text()`, `ask()` | `langgraph`, `langgraph-checkpoint-postgres`, `langchain-core`, `llm`, `tools` |
+| [main.py](main.py) | Terminal REPL with a process-unique LangGraph thread and bounded short-term message state. | main() entry point | agent, uuid |
+| [UI_app.py](UI_app.py) | Streamlit web application with per-session LangGraph thread, chat history, and tool trace viewer. | Streamlit script | streamlit, agent, uuid |
 | [SQL.py](SQL.py) | One-time synthetic database builder that deletes and recreates `shopsphere.db`. | Top-level script (no `__main__` guard) | `os`, `random`, `sqlite3`, `datetime` |
 | [vector_db.py](vector_db.py) | One-time RAG ingestion script that loads `ShopSphere_Knowledge_Base.pdf`, splits into chunks, embeds, and saves to `Chroma_db/`. | Top-level script (no `__main__` guard) | `langchain_community`, `pypdf`, `langchain_text_splitters`, `langchain_huggingface`, `langchain_chroma`, `re` |
+| [docker-compose.yml](../docker-compose.yml) | Local PostgreSQL 16 service exposed on host port `5442`, with a named volume for durable database files. | `docker compose up -d postgres` | Docker Desktop |
 
 ---
 
 ## 6. Agent & Tool Functionality
 
 ### Agent Initialization (`agent.py`)
-- Uses `langchain.agents.create_agent(model=get_llm(), tools=tools, system_prompt=SYSTEM_PROMPT)`.
-- No persistent memory/checkpointer is configured on `create_agent`; conversation context is passed manually on each `agent.invoke({"messages": ...})` call.
+- `build_agent()` compiles a LangGraph `StateGraph(MessagesState)` with an assistant node, a `ToolNode`, conditional routing via `tools_condition`, and a loop from tools back to the assistant.
+- The assistant node binds the registered tools to `get_llm()`, adds the system prompt (including the current date), and appends its response to the graph's message state.
+- `build_agent()` compiles with `PostgresSaver`; callers pass one new user message plus `configurable.thread_id`, and PostgreSQL restores that thread's structured messages and summary.
+- When active messages exceed 60, the summary node asks Gemini to update a concise summary of older messages and removes those messages from the active context.
+- `delete_conversation(thread_id)` deletes that thread's PostgreSQL checkpoints and writes. The UI calls it from Clear Chat.
 - `extract_text(message)` handles `message.content` when it is either a `str` or a `list` of dicts/strings (since Gemini responses sometimes return structured content parts).
 
 ### Available Tools (`tools.py`)
@@ -161,7 +168,8 @@ Encoded primarily in `SYSTEM_PROMPT` inside `agent.py`:
 
 ### Environment Variables (`.env`)
 Loaded via `python-dotenv` (`load_dotenv()` in `config.py`):
-- **`GOOGLE_API_KEY`** — API key used implicitly by `ChatGoogleGenerativeAI` (`langchain-google-genai`). *(Exact `.env` contents were intentionally not inspected to avoid secret exposure; other env vars, if any, are unverified.)*
+- **`GOOGLE_API_KEY`** — API key used implicitly by `ChatGoogleGenerativeAI` (`langchain-google-genai`). Exact `.env` contents were not inspected.
+- **`POSTGRES_URI`** — PostgreSQL connection URI used by LangGraph's `PostgresSaver`. Required for agent graph construction; checkpoint tables are initialized by `PostgresSaver.setup()`. Local Compose uses host port `5442`.
 
 ### Python Config Constants (`config.py`)
 - `BASE`: `Path(__file__).parent`
@@ -178,7 +186,7 @@ Loaded via `python-dotenv` (`load_dotenv()` in `config.py`):
 ## 11. Current Limitations
 
 - **No deterministic return-window calculator:** Date math is done by the LLM, which can miscalculate days or edge cases.
-- **No conversation tool-call memory across turns:** Both `main.py` and `UI_app.py` store only final `user`/`assistant` text strings in history (`MAX_HISTORY = 20`), dropping prior tool calls/results between turns.
+- **Short-term conversation memory:** PostgreSQL stores state by thread ID. Model context is bounded to a rolling summary plus at most 60 recent messages; summary quality depends on the Gemini model.
 - **English-only embeddings:** `all-MiniLM-L6-v2` is English-focused; Hindi/Hinglish policy queries depend on the LLM rewriting queries into English before calling `search_policy`.
 - **Dense-only vector search:** No hybrid/BM25 keyword matching, so exact coupon codes or SKU strings may retrieve poorly.
 - **Static demo data:** `shopsphere.db` uses fixed synthetic data (`TODAY = 2026-09-30`), whereas `agent.py` evaluates against real `date.today()`. As calendar time progresses, synthetic orders drift further into the past and become ineligible for short return windows.
@@ -201,7 +209,7 @@ Loaded via `python-dotenv` (`load_dotenv()` in `config.py`):
 5. **`SQL.py` path and guard bugs:**
    - Hardcodes `"shopsphere.db"` instead of `config.SQL_DB` and runs DB deletion/creation on import (no `if __name__ == "__main__":` guard).
 6. **0-indexed PDF page citations:** `PyPDFLoader` stores 0-based `page` metadata, so `[Source: page0]` in `tools.py` is off by 1 compared to human PDF page numbers.
-7. **Stale date in `SYSTEM_PROMPT`:** `agent.py` evaluates `date.today().isoformat()` once at import time; a multi-day Streamlit server session retains the startup date.
+7. **PostgreSQL must be configured and running:** Set `POSTGRES_URI` in the environment or `.env`; start the included service with `docker compose up -d postgres`. `PostgresSaver.setup()` creates or migrates checkpoint tables when the graph is built. The service uses a named volume so container replacement preserves its data.
 8. **SQLite connection leak on exception:** `sql_tools.py` calls `conn.close()` without a `try/finally` or context manager around query execution.
 9. **Module-level embedding load:** `tools.py` executes `retriever = get_retriever()` at import time, slowing imports and requiring `Chroma_db/` + HuggingFace access just to import `tools`.
 10. **Deprecated Streamlit argument:** `UI_app.py` uses `use_container_width=True` on `st.button`, which emits deprecation warnings in newer Streamlit releases.

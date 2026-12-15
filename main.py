@@ -1,11 +1,11 @@
-from agent import build_agent, extract_text
+from uuid import uuid4
 
-MAX_HISTORY = 20      # itne messages hi yaad rakhna (zyada hoga to token aur quota badhega)
+from agent import build_agent, extract_text
 
 
 def main():
     agent = build_agent()
-    history = []
+    config = {"configurable": {"thread_id": str(uuid4())}}
 
     print("ShopSphere Support Copilot ('exit' likho band karne ke liye)")
 
@@ -17,17 +17,16 @@ def main():
             print("Bye!")
             break
 
-        history.append({"role": "user", "content": question})
-
         try:
-            result = agent.invoke({"messages": history[-MAX_HISTORY:]})
+            result = agent.invoke(
+                {"messages": [{"role": "user", "content": question}]},
+                config=config,
+            )
         except Exception as e:
             print(f"\n[Error] {e}")
-            history.pop()          # fail hua sawal history se hata do
             continue
 
         answer = extract_text(result["messages"][-1])
-        history.append({"role": "assistant", "content": answer})
         print(f"\nCopilot: {answer}")
 
 

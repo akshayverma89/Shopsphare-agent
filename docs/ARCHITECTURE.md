@@ -1,19 +1,19 @@
 # ShopSphere — System Architecture
 
-> **Accuracy Guarantee:** All architecture descriptions and Mermaid diagrams below reflect the **actual existing implementation** verified in Python source files as of `2026-12-09`. Planned or unimplemented components (such as `check_return_window`) are explicitly excluded from runtime flows and called out where stale references exist.
+> **Accuracy Guarantee:** Architecture descriptions and diagrams reflect the implementation as of `2026-12-15`. Planned or unimplemented components (such as `check_return_window`) are explicitly called out.
 
 ---
 
 ## 1. High-Level Architecture
 
-ShopSphere uses a **single-agent tool-calling architecture** orchestrated via LangChain's `create_agent` (built on LangGraph), backed by two read-only runtime data stores: **ChromaDB** for policy RAG and **SQLite** for customer/order/ticket lookups.
+ShopSphere uses an explicit **LangGraph tool-calling workflow** with a PostgreSQL checkpointer for conversation state, **ChromaDB** for policy RAG, and read-only **SQLite** for customer/order/ticket lookups.
 
 ```mermaid
 flowchart TD
     User[Support Employee] -->|Web Browser| UI[UI_app.py<br/>Streamlit Chat UI]
     User -->|Terminal| CLI[main.py<br/>CLI REPL Loop]
 
-    UI -->|cached build_agent| Agent[agent.py<br/>LangChain create_agent]
+    UI -->|cached build_agent| Agent[agent.py<br/>LangGraph StateGraph]
     CLI -->|build_agent| Agent
 
     Agent <-->|ChatGoogleGenerativeAI| LLM[llm.py<br/>Google Gemini API]
@@ -28,6 +28,7 @@ flowchart TD
     T2 -->|get_order| SQLTools[sql_tools.py<br/>Read-only URI + ? params]
     T3 -->|get_customer_history| SQLTools
     SQLTools -->|SELECT| SQLite[(shopsphere.db<br/>SQLite DB)]
+    Agent -->|thread checkpoints| Memory[(PostgreSQL)]
 ```
 
 *(Note: `UI_app.py` contains a display label in `TOOL_LABELS` for `check_return_window`, but no fourth tool is implemented or registered in `tools.py`.)*
@@ -38,14 +39,15 @@ flowchart TD
 
 | Component | File | Role |
 |---|---|---|
-| **Configuration** | `config.py` | Loads `.env` via `load_dotenv()`. Defines `BASE`, `CHROMA_DIR`, `SQL_DB`, `PDF_PATH`, `EMBED_MODEL_NAME`, and unused/overridden `TOP_K`, `LLM_MODEL_NAME`, `LLM_TEMPERATURE`. |
+| **Configuration** | `config.py` | Loads `.env` via `load_dotenv()`. Defines data paths, model settings, and `POSTGRES_URI` for LangGraph checkpoint storage. |
 | **LLM Provider** | `llm.py` | Instantiates `ChatGoogleGenerativeAI` with hardcoded `model="gemini-3.5-flash"`, `temperature=0`, `max_retries=2`. |
 | **Vector Store / Retriever** | `retriever.py` | Loads `sentence-transformers/all-MiniLM-L6-v2` via `HuggingFaceEmbeddings`, opens persisted `Chroma_db/`, returns retriever with `k=4`. |
 | **SQL Data Access** | `sql_tools.py` | Opens `shopsphere.db` in read-only mode (`mode=ro`, `uri=True`) and runs parameterized `SELECT` queries. |
 | **Agent Tools** | `tools.py` | Instantiates `retriever` at import time; exposes `search_policy`, `lookup_order`, `lookup_customer_history` via `@tool`. |
-| **Agent Orchestrator** | `agent.py` | Formats `SYSTEM_PROMPT` with import-time `date.today()`, builds agent with `create_agent`, normalizes output in `extract_text()`. |
-| **CLI Frontend** | `main.py` | Reads `input()`, slices last 20 messages (`MAX_HISTORY = 20`), invokes agent, prints `Copilot:` output. |
-| **Web Frontend** | `UI_app.py` | Streamlit app caching `build_agent()` via `@st.cache_resource`, storing chat history + tool traces in `st.session_state.messages`. |
+| **Agent Orchestrator** | `agent.py` | Builds an `AgentState` graph with PostgreSQL checkpointer, summary/trim node, assistant/tool nodes, and conditional routing. |
+| **CLI Frontend** | `main.py` | Reads `input()`, invokes the graph with one new user message and a process-unique thread ID, prints `Copilot:` output. |
+| **Web Frontend** | `UI_app.py` | Streamlit app caching `build_agent()` via `@st.cache_resource`, using a session-unique thread ID and storing display history + tool traces in `st.session_state.messages`. |
+| **Conversation Database** | `docker-compose.yml` | Local PostgreSQL 16 on host port `5442`; checkpoint data uses the `postgres_data` named volume. |
 | **Offline Data Builders** | `SQL.py`, `vector_db.py` | Standalone one-time scripts that build `shopsphere.db` and `Chroma_db/` respectively. |
 
 ---
@@ -55,10 +57,10 @@ flowchart TD
 Because several modules execute initialization work at **import time**, importing `agent.py` triggers the following initialization chain:
 
 1. `UI_app.py` or `main.py` imports `build_agent, extract_text` from `agent.py`.
-2. `agent.py` imports `get_llm` from `llm.py` and `tools` from `tools.py`, and evaluates `SYSTEM_PROMPT` (freezing `date.today().isoformat()`).
+2. `agent.py` imports `get_llm` from `llm.py` and `tools` from `tools.py`; PostgreSQL connects during `build_agent()`, while `tools.py` still initializes ChromaDB at import time.
 3. `llm.py` imports `config.py` -> `config.py` executes `load_dotenv()` and resolves `BASE` paths.
 4. `tools.py` imports `sql_tools` and `get_retriever`, then **immediately runs `retriever = get_retriever()` at module scope**, loading the HuggingFace `all-MiniLM-L6-v2` embedding model into memory and connecting to `Chroma_db/`.
-5. `build_agent()` calls `create_agent(model=get_llm(), tools=tools, system_prompt=SYSTEM_PROMPT)` and returns the compiled LangChain/LangGraph runnable.
+5. `build_agent()` opens the configured PostgreSQL checkpointer, runs its table setup, binds tools to the model, creates `StateGraph(AgentState)`, adds a summarization node, assistant node, and `ToolNode`, routes tool calls with `tools_condition`, and compiles the graph.
 
 ---
 
@@ -66,15 +68,16 @@ Because several modules execute initialization work at **import time**, importin
 
 ### Streamlit UI (`UI_app.py`)
 - **Agent Caching:** `load_agent()` uses `@st.cache_resource(show_spinner="Loading agent...")` so the agent, LLM client, and HuggingFace embedding model are initialized once per Streamlit server process.
-- **Session State:** `st.session_state.messages` stores a list of dicts: `{"role": "user" | "assistant", "content": str, "trace": list | None}`.
-- **Payload Construction:** On each user prompt (typed via `st.chat_input` or clicked from `SAMPLE_QUESTIONS` via `st.session_state.queued`), `UI_app.py` strips `trace` and passes the last `MAX_HISTORY` (20) `{role, content}` dicts to `load_agent().invoke({"messages": payload})`.
-- **Tool Trace Extraction:** `extract_tool_trace(result["messages"][len(payload):])` inspects messages generated *after* the input payload, pairing `tool_calls` (`name`, `args`, `id`) on AI messages with matching `ToolMessage` results (`tool_call_id`, truncated to 600 chars) and rendering them inside an expandable `"🔧 Tools used (N)"` section.
+- **Session State:** `st.session_state.messages` stores display entries: `{"role": "user" | "assistant", "content": str, "trace": list | None}`. A separate `thread_id` identifies this browser session to the checkpointer.
+- **Payload Construction:** On each user prompt, `UI_app.py` passes only the new user message and `{"configurable": {"thread_id": ...}}`. The graph restores prior state for that thread.
+- **Tool Trace Extraction:** The UI finds the latest human message in the returned graph state and extracts following assistant/tool messages, pairing tool calls with matching `ToolMessage` results.
+- **Clear Chat:** Deletes the current PostgreSQL thread, creates a new thread ID, and clears visible chat.
 - **Error Handling:** Wraps `invoke` in `try/except Exception as e:`, displaying `⚠️ Error: {e}` inline without crashing the Streamlit session.
 
 ### Terminal CLI (`main.py`)
-- Calls `build_agent()` once at startup.
-- Loops on `input("\nYou: ")`, appends `{"role": "user", "content": question}` to local `history`, invokes `agent.invoke({"messages": history[-MAX_HISTORY:]})`.
-- On `Exception`, prints `[Error] {e}` and pops the failed user message (`history.pop()`).
+- Calls `build_agent()` once at startup and creates a process-unique thread ID.
+- Loops on `input("\nYou: ")` and invokes the graph with one new user message; LangGraph restores the conversation state for that thread.
+- On `Exception`, prints `[Error] {e}` and continues the loop.
 
 ---
 
@@ -85,13 +88,15 @@ sequenceDiagram
     autonumber
     actor User as Support Employee
     participant App as UI_app.py / main.py
-    participant Agent as LangChain Agent (agent.py)
+    participant Agent as LangGraph StateGraph (agent.py)
     participant Gemini as ChatGoogleGenerativeAI (llm.py)
     participant Tools as tools.py
     participant Data as ChromaDB / SQLite
+    participant Memory as PostgreSQL checkpointer
 
     User->>App: Ask question (e.g., "Can SS-ORD-50033 be returned?")
-    App->>Agent: invoke({"messages": payload[-20:]})
+    App->>Agent: invoke({"messages": [new_user_message]}, thread_config)
+    Agent->>Memory: Restore thread state and summary
     Agent->>Gemini: SYSTEM_PROMPT + conversation messages + tool schemas
 
     loop While Gemini requests tool calls
@@ -105,11 +110,16 @@ sequenceDiagram
 
     Gemini-->>Agent: Final AIMessage (text or list of content parts)
     Agent-->>App: {"messages": [...full turn messages...]}
+    Agent->>Memory: Save updated thread state
     App->>App: extract_text(messages[-1]) (+ extract_tool_trace in UI_app)
     App-->>User: Display answer (and tool trace in Streamlit)
 ```
 
 ---
+
+The graph's `AgentState` stores a rolling summary and recent messages in PostgreSQL under a thread ID. When history grows beyond 60 messages, the LLM summarizes older messages and the graph removes them from active message state, retaining recent messages and the summary. The UI uses one thread per browser session and deletes it on Clear Chat; the CLI uses one thread per process. PostgreSQL state survives app restarts until its thread is deleted.
+
+For local development, `docker-compose.yml` publishes PostgreSQL's container port 5432 as host port 5442 and stores its data in the `postgres_data` named volume. Set `POSTGRES_URI` to a URI matching that service, then run `docker compose up -d postgres` before starting the app.
 
 ## 6. RAG Pipeline
 

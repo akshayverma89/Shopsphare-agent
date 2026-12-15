@@ -1,4 +1,4 @@
-# LangChain core & agent framework (create_agent requires LangChain >= 1.0.0)
+# LangChain core and explicit LangGraph agent workflow
 langchain>=1.0.0
 langchain-core
 langchain-community
@@ -22,4 +22,6 @@ streamlit
 # Environment & configuration
 python-dotenv
 langgraph
+langgraph-checkpoint-postgres>=3.2
+psycopg[binary]>=3.1
 langsmith

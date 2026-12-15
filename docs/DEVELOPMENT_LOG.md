@@ -3,6 +3,74 @@
 Chronological session log for **ShopSphere — Enterprise AI Customer Support Copilot**.
 Every AI agent or developer session should append a concise entry here before handoff.
 
+## Session 5 — 2026-12-15
+
+**Objective:** Resolve PostgreSQL connection refusal on `localhost:5442`.
+
+**Work Completed:**
+- Confirmed the Compose PostgreSQL service maps container port 5432 to host port 5442 and that Docker Desktop was stopped.
+- Started Docker Desktop and the project PostgreSQL container.
+- Added the `postgres_data` named volume so checkpoint data survives container replacement.
+- Documented the local start command and port in README and project architecture/context.
+
+**Verification:**
+- `docker compose up -d postgres` succeeded.
+- `Test-NetConnection 127.0.0.1 -Port 5442 -InformationLevel Quiet` returned `True`.
+- `docker compose exec -T postgres pg_isready -U postgres -d postgres` reported the server is accepting connections.
+- This environment still lacks `langchain_core` and has no `POSTGRES_URI` configured, so an app-level checkpoint write was not run.
+
+---
+
+## Session 4 — 2026-12-15
+
+**Objective:** Move short-term memory to PostgreSQL and summarize older context beyond a 60-message window.
+
+**Work Completed:**
+- Replaced the in-memory checkpointer with LangGraph `PostgresSaver`, configured by `POSTGRES_URI`, and initialize its checkpoint schema when building the graph.
+- Added rolling summary state. Once history exceeds 60 messages, Gemini summarizes older messages and the graph removes them from active message state.
+- Added PostgreSQL thread deletion to the UI Clear Chat action, as requested.
+- Added PostgreSQL checkpointer and Psycopg dependencies and updated README plus project context, architecture, TODO, and changelog.
+
+**Verification / Remaining Work:**
+- `python -m py_compile config.py agent.py main.py UI_app.py` and `git diff --check` passed.
+- `config.POSTGRES_URI` is unset, and importing `agent` fails because `langchain_core` is not installed. PostgreSQL setup, Gemini summarization, thread deletion, CLI, and Streamlit could not be run.
+- Ensure each deployment sets `POSTGRES_URI` without committing credentials. PostgreSQL data remains until Clear Chat deletes the thread or an administrator removes it.
+
+---
+
+## Session 3 — 2026-12-15
+
+**Objective:** Add simple, bounded short-term conversation memory using LangGraph state.
+
+**Work Completed:**
+- Compiled the graph with an in-memory checkpointer and added a trim node that retains the latest 10 user turns with their complete assistant/tool messages.
+- Assigned a unique thread ID to each Streamlit browser session and CLI process. Clearing the UI chat starts a fresh thread.
+- Updated both callers to send only the new user message, and adjusted tool trace extraction to read the current turn from checkpointed graph state.
+- Updated README and project documentation. `langgraph` was already listed in `requirements.txt`.
+
+**Verification / Remaining Work:**
+- `python -m py_compile agent.py main.py UI_app.py` passed, as did `git diff --check`.
+- Importing `agent` failed with `ModuleNotFoundError: No module named 'langchain_core'`; install project requirements before runtime/UI checks.
+- Memory is intentionally process-local and lost on app restart. No durable checkpointer is configured.
+
+---
+
+## Session 2 — 2026-12-15
+
+**Objective:** Replace the `create_agent()` implementation in `agent.py` with explicit LangGraph graph functionality and state.
+
+**Work Completed:**
+- Built a `StateGraph(MessagesState)` with an assistant node, `ToolNode`, `tools_condition` routing, and a tools-to-assistant loop.
+- Preserved `build_agent()`, the `messages` invocation/result shape, and Gemini text extraction for `UI_app.py` and `main.py`.
+- Moved current-date formatting into the assistant node so it is refreshed per model call.
+- Updated architecture, project context, TODO, and changelog documentation.
+
+**Verification / Remaining Work:**
+- `python -m py_compile agent.py` passed under Python 3.13.9.
+- `python -c "import agent; print('agent import ok')"` failed with `ModuleNotFoundError: No module named 'langchain_core'`. Dependencies are missing from the available environment, so Streamlit could not be started or verified.
+- Cross-turn state still depends on caller-supplied history; a persistent checkpointer would require per-session thread IDs and preserving structured messages in the UI/CLI.
+- The earlier UI loading failure was not isolated to a specific startup traceback. If UI startup still fails, capture its Streamlit console error; imports of `tools.py` still initialize the retriever at module load.
+
 ---
 
 ## Session 1 — 2026-12-09
