@@ -1,9 +1,13 @@
 from uuid import uuid4
-
+import os
 import streamlit as st
 
 from agent import build_agent, delete_conversation, extract_text
 
+api_key = st.secrets.get(
+    "GOOGLE_API_KEY",
+    os.getenv("GOOGLE_API_KEY")
+)
 TOOL_LABELS = {
     "search_policy": "📚 Knowledge Base (ChromaDB)",
     "lookup_order": "🗄️ Order lookup (SQLite)",
