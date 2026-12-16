@@ -6,7 +6,11 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # -----------Conversation memory---------
-POSTGRES_URI = os.getenv("POSTGRES_URI", "postgresql://postgres:postgres@localhost:5442/postgres")
+POSTGRES_URI = st.secrets.get(
+    "DB_URL",
+    os.getenv("POSTGRES_URI")
+)
+
 
 # -----------Paths---------
 BASE = Path(__file__).parent
