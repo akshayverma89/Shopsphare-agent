@@ -15,17 +15,30 @@ def get_vector_db():
     )
 
 def get_retriever():
-    return get_vector_db().as_retriever(search_kwargs={"k":4})
+    return get_vector_db().as_retriever(search_kwargs={"k":TOP_K})
 
 # testing
 if __name__ == "__main__":
     retriever = get_retriever()
     question = [
-        "Fashion items ka return window kitna hai?",
-        "COD limit kya hai?",
-        "Plus membership ke benefits kya hain?",
+        # "Fashion items ka return window kitna hai?",
+        "Where is the ShopSphere headquarters?",
+        # "Plus membership ke benefits kya hain?",
     ]
     for q in question:
         print("\nQ: ",q)
         for doc in retriever.invoke(q):
             print(f"[page {doc.metadata.get('page')}] {doc.page_content[:-7]!r}")
+
+
+    for q in question:
+
+        print("\nQUESTION:", q)
+
+        docs = retriever.invoke(q)
+
+        for rank, doc in enumerate(docs, start=1):
+
+            print(f"\nRank: {rank}")
+            print("Metadata:", doc.metadata)
+            print("Content:", doc.page_content[:300])

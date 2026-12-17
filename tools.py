@@ -59,9 +59,9 @@ tools = [search_policy,lookup_order,lookup_customer_history]
 
 if __name__ == "__main__":
     print(search_policy.invoke({"query": "return window for fashion items"})[:400])
-    print("\n", lookup_order.invoke({"order_id": "SS-ORD-50012"}))
-    print("\n", lookup_order.invoke({"order_id": "SS-ORD-99999"}))
-    print("\n", lookup_customer_history.invoke({"customer_id": "CUST-1036"})[:300])
+    # print("\n", lookup_order.invoke({"order_id": "SS-ORD-50012"}))
+    # print("\n", lookup_order.invoke({"order_id": "SS-ORD-99999"}))
+    # print("\n", lookup_customer_history.invoke({"customer_id": "CUST-1036"})[:300])
 
 
 

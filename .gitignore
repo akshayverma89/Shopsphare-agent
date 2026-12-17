@@ -6,3 +6,5 @@ __pycache__/
 Chroma_db/
 chroma_db/
 .DS_Store
+evaluation_dataset.json
+eval_retrieval.py

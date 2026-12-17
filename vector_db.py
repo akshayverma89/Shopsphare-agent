@@ -1,17 +1,18 @@
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
+from config import PDF_PATH
 from langchain_chroma import Chroma
 import re
 
 # pdf import
-data = PyPDFLoader("Full_Project/ShopSphere_Knowledge_Base.pdf")
+data = PyPDFLoader(PDF_PATH)
 docs = data.load()
 docs = docs[:-7]
 
 # remove footer
 for d in docs:
-    text = re.sub(r"ShopSphere Knowledge Base \(dummy data for learning\)\s*Page \d+", "",
+    d.page_content = re.sub(r"ShopSphere Knowledge Base \(dummy data for learning\)\s*Page \d+", "",
                    d.page_content)
 
 #Splitting
